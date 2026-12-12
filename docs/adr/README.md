@@ -26,3 +26,4 @@ ADR est créé et référence celui qu'il remplace afin de préserver l'historiq
 - [ADR-0008 — Utiliser un catalogue global d'établissements financiers](0008-global-financial-institution-catalog.md)
 - [ADR-0009 — Stabiliser les contrats financiers du nouveau client Web](0009-stabilize-web-client-contracts.md)
 - [ADR-0010 — Reconstruire le patrimoine du foyer à une date donnée](0010-historical-net-worth.md) (proposé)
+- [ADR-0011 — Authentifier la session et vérifier chaque accès au foyer](0011-household-access.md) (proposé)
