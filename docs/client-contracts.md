@@ -454,7 +454,7 @@ Pour `422`, chaque entrée de `errors` contient `location: "query"`, un `detail`
 
 **Proposition API-15, non disponible.** Aujourd’hui, [l’API locale](api.md#foyers) ne contrôle pas les accès et retourne tous les foyers.
 
-L’[ADR-0011](adr/0011-household-access.md) expose les hypothèses et les arbitrages du propriétaire. La suite décrit la variante recommandée, avec identités locales préparées avant la connexion et accès personnel en lecture et écriture.
+L’[ADR-0011](adr/0011-household-access.md) distingue les décisions du propriétaire, les hypothèses et les arbitrages restants. L’administrateur crée les comptes locaux et réinitialise les mots de passe par commande, hors du contrat Web. Chaque personne utilise ses propres identifiants, même dans un foyer partagé. Lors de la reprise, chaque accès à un foyer existant doit être attribué explicitement. Les invitations et les rôles sont reportés.
 
 ### Transport de la session
 
@@ -468,17 +468,26 @@ Le navigateur appelle uniquement `/api/…` sur son origine HTTPS. Nuxt relaie v
 
 | Navigateur → Nuxt | Nuxt → Rust | Réponse et effet |
 |---|---|---|
-| `POST /api/session` | `POST /v1/session` | Corps JSON `login` et `password`. Après vérification, révoquer la session présentée, générer un nouveau cookie et répondre `201` avec la session. Un échec ne crée aucune session |
+| `POST /api/session` | `POST /v1/session` | Corps JSON avec `login` et `password` obligatoires et `rememberMe` booléen facultatif. Après vérification, révoquer la session présentée, générer un nouveau cookie et répondre `201` avec la session. Un échec ne crée aucune session |
 | `GET /api/session` | `GET /v1/session` | `200` avec la même représentation, sans renouvellement, ou `401` |
 | `DELETE /api/session` | `DELETE /v1/session` | Révoquer la session courante côté serveur et effacer le cookie avec les mêmes attributs et `Max-Age=0`. Répondre `204` sans corps, même si la session est déjà absente, expirée ou révoquée |
 
-Les réponses de connexion et de consultation contiennent `user.id` (UUID stable), `contextId` (UUID public renouvelé à chaque connexion) et `expiresAt` (instant UTC). Le secret de session reste dans le cookie. Seul le serveur décide de la validité. Dès `now >= expiresAt` (huit heures après ouverture dans cette proposition), ou après révocation administrative, toute nouvelle requête protégée exige une reconnexion. Aucun rafraîchissement silencieux.
+Les réponses de connexion et de consultation contiennent `user.id` (UUID stable), `contextId` (UUID public renouvelé à chaque connexion) et `expiresAt` (instant UTC). Le secret de session reste dans le cookie.
+
+Rust calcule `expiresAt` à l’ouverture en ajoutant à l’instant de connexion la durée configurée côté serveur. Les deux durées restent à définir avant implémentation. Le client transmet uniquement le choix « Se souvenir de moi ».
+
+| `rememberMe` | Durée proposée | Cookie émis à la connexion |
+|---|---|---|
+| Absent ou `false` | Ordinaire | Cookie de session sans `Max-Age` ni `Expires` |
+| `true` | Persistante, plus longue | Cookie persistant avec `Max-Age` égal à la durée en secondes, pour reprendre après réouverture du navigateur |
+
+Dans les deux cas, la consultation ne prolonge pas la session. Dès `now >= expiresAt` ou après révocation, toute nouvelle requête protégée exige une reconnexion, même si le navigateur présente encore le cookie. La proposition prévoit qu’une réinitialisation du mot de passe révoque toutes les sessions de ce compte, y compris les sessions mémorisées, sans modifier ses rattachements.
 
 Pour éviter qu’un ancien onglet utilise la nouvelle session d’un autre utilisateur, le client garde `contextId` en mémoire et l’envoie dans `X-Session-Context` sur les routes métier et la déconnexion. Nuxt le transmet tel quel. Si la session est valide, Rust exige la correspondance avant de traiter la demande. Cet identifiant ne donne aucun droit à lui seul. L’ouverture et la consultation de session ne le demandent pas.
 
 ### Autorisation des opérations
 
-Les chemins ci-dessous sont relatifs à `/v1` côté Rust. Après le contrôle d’origine applicable, Rust vérifie la session, son contexte, puis l’accès au foyer du chemin avant toute recherche de ressource ou validation dépendant de ses données.
+Les chemins ci-dessous sont relatifs à `/v1` côté Rust. Après le contrôle d’origine applicable, Rust vérifie la session, son contexte, puis le rattachement de l’identité au foyer du chemin avant toute recherche de ressource ou validation dépendant de ses données. Dans un foyer partagé, chaque personne rattachée dispose des mêmes droits sur les données communes, quel que soit l’auteur de l’opération. Le retrait d’un rattachement ne modifie aucun autre accès.
 
 | Ressource | Lecture | Écriture |
 |---|---|---|
@@ -512,28 +521,51 @@ Le dernier code existe déjà. Aucun détail ne distingue les trois causes. Dans
 
 ### Échanges fictifs via Nuxt
 
-Alice se connecte le 12 décembre 2026 à 10 h UTC. Le navigateur joint ensuite automatiquement le cookie. Les extraits omettent les en-têtes répétitifs.
+Alice et Bob partagent Home. Bob a aussi accès à Cabin. Les deux se connectent sur des appareils distincts le 12 décembre 2026 à 10 h UTC. Pour ces exemples uniquement, la configuration fictive prévoit deux heures en mode ordinaire et sept jours avec mémorisation. Les valeurs par défaut restent à définir. Chaque navigateur joint ensuite automatiquement son propre cookie. Les extraits omettent les en-têtes répétitifs.
+
+Alice laisse « Se souvenir de moi » décoché.
 
 ```http
 POST /api/session HTTP/1.1
 Origin: https://vault.example
 Content-Type: application/json
 
-{"login":"alice","password":"<fictional-password>"}
+{"login":"alice","password":"<fictional-alice-password>","rememberMe":false}
 
 HTTP/1.1 201 Created
 Content-Type: application/json
 Cache-Control: no-store
-Set-Cookie: __Host-vault=opaque-example; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=28800
+Set-Cookie: __Host-vault=opaque-alice; Path=/; Secure; HttpOnly; SameSite=Lax
 
 {
   "user": {"id":"019d9000-0000-7000-8000-000000000001"},
   "contextId":"019d9000-0000-7000-8000-000000000010",
-  "expiresAt":"2026-12-12T18:00:00Z"
+  "expiresAt":"2026-12-12T12:00:00Z"
 }
 ```
 
-À la reprise, `GET /api/session` à 11 h UTC le même jour donne `200 OK` avec le même JSON. Alice peut alors résoudre son foyer actif.
+Bob coche « Se souvenir de moi ».
+
+```http
+POST /api/session HTTP/1.1
+Origin: https://vault.example
+Content-Type: application/json
+
+{"login":"bob","password":"<fictional-bob-password>","rememberMe":true}
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Cache-Control: no-store
+Set-Cookie: __Host-vault=opaque-bob; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=604800
+
+{
+  "user": {"id":"019d9000-0000-7000-8000-000000000002"},
+  "contextId":"019d9000-0000-7000-8000-000000000020",
+  "expiresAt":"2026-12-19T10:00:00Z"
+}
+```
+
+À 11 h UTC le même jour, `GET /api/session` donne à chacun `200 OK` avec son propre JSON de connexion. Bob retrouve Cabin puis Home dans sa liste et choisit entre eux en l’absence de préférence valide. Alice active automatiquement son unique foyer.
 
 ```http
 GET /api/households HTTP/1.1
@@ -554,7 +586,7 @@ Content-Type: application/json
 ]
 ```
 
-Après retrait de Home, le rapport est inaccessible. La liste suivante donne `200 []` tant qu’Alice reste connectée.
+Seul le rattachement d’Alice à Home est retiré. Le rapport devient inaccessible pour elle. Sa liste suivante donne `200 []` tant qu’elle reste connectée. Avec son cookie et son propre contexte, Bob reçoit toujours `200 OK` pour ce même rapport et conserve ses deux foyers.
 
 ```http
 GET /api/households/019d9000-0000-7000-8000-000000000101/summary HTTP/1.1
@@ -571,7 +603,7 @@ Content-Type: application/problem+json
 }
 ```
 
-À 18 h UTC, la session a expiré.
+À 12 h UTC le 12 décembre, la session d’Alice a expiré. Celle de Bob reste valide.
 
 ```http
 GET /api/session HTTP/1.1
@@ -588,12 +620,12 @@ Content-Type: application/problem+json
 }
 ```
 
-Une déconnexion explicite avant ou après cette échéance donne la même réponse.
+Bob se déconnecte avant son échéance. La révocation supprime aussi le cookie persistant. Répéter cette demande après expiration donne la même réponse.
 
 ```http
 DELETE /api/session HTTP/1.1
 Origin: https://vault.example
-X-Session-Context: 019d9000-0000-7000-8000-000000000010
+X-Session-Context: 019d9000-0000-7000-8000-000000000020
 
 HTTP/1.1 204 No Content
 Set-Cookie: __Host-vault=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0
@@ -601,7 +633,7 @@ Set-Cookie: __Host-vault=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0
 
 ### Matrice de tests à implémenter
 
-Deux identités fictives, Alice et Bob, ont des sessions distinctes. Par défaut, Alice a accès à **Home** uniquement et Bob à **Cabin** uniquement. Chaque foyer a un compte, une catégorie et des opérations distinctes. Dans les variantes où Alice gère les deux foyers, Bob n’a aucun rattachement.
+Alice et Bob ont chacun un compte local et des sessions distinctes. Chaque scénario repart d’Alice rattachée à **Home** et de Bob rattaché à **Cabin**, sauf indication contraire. Chaque foyer a un compte bancaire, une catégorie et des opérations distinctes. Ajouter un rattachement conserve les autres.
 
 Pour le scénario où le retrait d’accès et le transfert sont concurrents, prévoir deux comptes actifs distincts dans Home, `Checking` (source) et `Savings` (destination).
 
@@ -609,19 +641,23 @@ Vérifier la décision de Rust directement sur `/v1`, puis le même échange via
 
 | Scénario | Résultat API attendu | Contrôle Nuxt et navigateur |
 |---|---|---|
+| Création des comptes locaux par l’administrateur sur une installation neuve | Chaque connexion donne `201` avec un `user.id` distinct, puis liste `200 []` | Aucun accès implicite ni inscription par le navigateur |
 | Bob se connecte en premier après reprise de Home pour Alice | Bob ne voit que Cabin. Home conserve son UUID et ses données pour Alice | Aucun choix local ne permet de réclamer Home |
+| Reprise de Home pour Alice et Bob, de Cabin pour Bob, exécutée deux fois | Alice voit Home, Bob voit Cabin puis Home, sans doublons. Les deux peuvent lire et écrire dans Home | Activer Home pour Alice. Proposer le choix à Bob sans préférence valide. Une dépense saisie par Alice est comptée une fois dans les flux du mois de Home consultés par Bob |
 | Reprise répétée avec Home sans attribution confirmée | Home est conservé sans doublon et invisible aux deux identités | Un ancien choix Home est oublié |
 | Connexion incorrecte puis correcte | `401 invalid_credentials`, puis `201` avec une nouvelle session. Consultation `200` | Même erreur pour un login inconnu. Cookie transmis, aucun secret dans le JSON de réponse |
-| Cookie absent, expiré à la borne exacte ou révoqué côté serveur | Consultation, liste, rapport et écriture donnent `401 authentication_required` | Retour à la connexion, sans création ni données en cache |
+| Connexion avec `rememberMe` absent, puis `false`, puis `true`, sous deux configurations de durée | Dans chaque configuration, `expiresAt` suit la durée ordinaire pour les deux premiers cas et la durée persistante pour le dernier. Un `GET` avant échéance ne la décale pas | Nuxt conserve les attributs du cookie. Seul le dernier a un `Max-Age` positif. Avec ce cookie conservé, reprendre la session puis vérifier la liste après réouverture |
+| Cookie absent ou présenté à l’échéance exacte ou après révocation, dans les deux modes | Consultation, liste, rapport et écriture donnent `401 authentication_required` | Retour à la connexion, sans création ni données en cache |
+| Réinitialisation administrative du mot de passe d’Alice, connectée sur deux appareils, dont un avec mémorisation | Les deux sessions donnent `401 authentication_required`, l’ancien mot de passe donne `401 invalid_credentials`. Le nouveau retrouve le même `user.id` et les mêmes foyers | Reconnexion exigée sur les deux appareils. Bob reste connecté |
 | Alice sans rattachement, puis création de Home sur une installation neuve | `200 []`, puis `201`. Seule Alice retrouve Home | Création initiale, activation une seule fois, puis ajout du premier compte |
 | Alice puis Bob sur le même navigateur | Chaque liste contient son seul foyer | Activer Cabin pour Bob sans afficher Home, même brièvement |
-| Alice a les deux foyers, avec puis sans choix valide | `200`, Cabin puis Home | Restaurer le choix valide, sinon proposer la sélection. Une panne de liste propose « Réessayer » |
+| Alice a aussi accès à Cabin, avec puis sans choix valide | `200`, Cabin puis Home pour Alice, Cabin seul pour Bob | Restaurer le choix valide, sinon proposer la sélection. Une panne de liste propose « Réessayer » |
 | Alice sur Home, Bob sur Cabin | Lecture des comptes, création d’une transaction, aperçu et confirmation CSV, lecture des rapports autorisés | Les comptes, montants, totaux et sources correspondent au seul foyer demandé |
 | Alice sur Cabin et Bob sur Home, puis UUID inconnu | Même `404 household_not_found` pour détail, collections imbriquées, écritures, deux étapes CSV et chaque rapport | Aucun nom, total, doublon ou indice sur l’existence du foyer |
-| Alice utilise sous Home le compte de Cabin | Détail et import donnent `404 account_not_found`. Transfert vers ce compte refusé avec `422 validation_error` | Conserver Home, aucun mouvement créé |
-| Retrait de Home entre aperçu et confirmation, Alice garde Cabin | Confirmation `404 household_not_found`, session `200`, liste limitée à Cabin | Effacer CSV et données de Home, ignorer une réponse tardive, ouvrir la vue d’ensemble de Cabin sans rejouer l’import |
+| Alice utilise sous Home le compte de Cabin, avant puis après son rattachement à Cabin | Détail et import donnent `404 account_not_found`. Transfert vers ce compte refusé avec `422 validation_error` dans les deux cas | Conserver Home, aucun mouvement créé |
+| Alice et Bob ont les deux foyers. Alice perd Home entre aperçu et confirmation d’un import dans Home | Pour Alice, confirmation `404 household_not_found`, session `200`, liste limitée à Cabin. Bob peut toujours lire et écrire dans Home | Effacer CSV et données de Home, ignorer une réponse tardive, ouvrir la vue d’ensemble de Cabin sans rejouer l’import |
 | Retrait de Home en concurrence avec un transfert valide | Si le retrait est validé en premier, `404 household_not_found` et aucun mouvement. Sinon, les deux mouvements sont conservés | Après le retrait, la prochaine lecture de Home échoue dans toutes les sessions d’Alice |
-| Retrait du dernier accès pendant la consultation d’un rapport | Rapport suivant `404 household_not_found`, puis liste `200 []` | Retirer le rapport et ouvrir la création, sans déconnecter Alice |
+| Home est aussi partagé avec Bob. Alice perd son dernier accès pendant la consultation d’un rapport de Home | Pour Alice, rapport suivant `404 household_not_found`, puis liste `200 []`. Pour Bob, rapport `200` et liste inchangée | Retirer le rapport et ouvrir la création, sans déconnecter Alice ni interrompre Bob |
 | Changement de session dans un autre onglet avant une écriture | `409 session_changed` pour l’ancien contexte | Reprendre depuis la session, sans envoyer de nouveau la saisie |
 | Origine étrangère ou absente sur connexion, import ou déconnexion | `403 untrusted_origin` | Aucune session ouverte ou fermée, aucune nouvelle tentative automatique |
-| Déconnexion deux fois, puis consultation avec l’ancien cookie | Deux `204`, puis `401 authentication_required`. L’autre session reste utilisable | Suppression du cookie et des données privées, retour à la connexion |
+| Alice connectée sur deux appareils se déconnecte deux fois sur celui avec mémorisation, puis présente l’ancien cookie | Deux `204`, puis `401 authentication_required`. La session d’Alice sur le second appareil reste utilisable | Suppression du cookie persistant et des données privées, retour à la connexion |
