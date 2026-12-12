@@ -1,6 +1,6 @@
 # Contrats API du nouveau client Web
 
-- Statut : disponible sauf la proposition de [patrimoine historique](#patrimoine-historique)
+- Statut : disponible sauf le contrat futur de [patrimoine historique](#patrimoine-historique)
 - Date : 2026-12-12
 
 Ce document décrit les contrats du nouveau client Web. La [vue d'ensemble de l'API](api.md) reste la référence du comportement disponible.
@@ -302,9 +302,9 @@ Le client conserve le texte CSV et son format depuis la [prévisualisation](api.
 
 ## Patrimoine historique
 
-**Contrat futur, non disponible.** La route, les limites et les règles de valorisation restent à valider selon les [décisions ouvertes de l’ADR-0010](adr/0010-historical-net-worth.md#décisions-ouvertes). Le [résumé actuel](api.md#patrimoine) reste inchangé.
+**Contrat futur, non disponible.** Les règles retenues figurent dans l’[ADR-0010](adr/0010-historical-net-worth.md). Le [résumé actuel](api.md#patrimoine) reste inchangé.
 
-### Requête proposée
+### Requête
 
 ```text
 GET /v1/households/{household_id}/net-worth/history?dateFrom=2026-08-01&dateTo=2026-08-04&granularity=day
@@ -317,9 +317,9 @@ Les trois paramètres sont obligatoires. `dateFrom` et `dateTo` sont des dates c
 | `day` | Chaque jour, y compris les jours sans mouvement | 366 jours inclus |
 | `month` | Dernier jour de chaque mois civil dans la période, limité à `dateTo` pour le dernier mois | 120 mois touchés, même partiellement |
 
-Deux bornes égales donnent un seul point. Du 15 janvier au 10 mars 2026, `month` donne le 31 janvier, le 28 février et le 10 mars. Chaque point représente le solde de fin de journée à sa date. La série est renvoyée en entier, sans pagination ni troncature.
+Deux bornes égales donnent un seul point. Du 15 janvier au 10 mars 2026, `month` donne le 31 janvier, le 28 février et le 10 mars. Chaque point représente le solde de fin de journée à sa date. La série est renvoyée en entier, sans pagination ni troncature. Ces limites s’appliquent par requête. Le front choisit la période, la granularité et la présentation.
 
-### Réponse proposée
+### Réponse
 
 Pour le [remboursement de prêt de l’ADR-0010](adr/0010-historical-net-worth.md#remboursement-de-prêt-sur-deux-jours), la requête ci-dessus donnerait `200 OK`.
 
@@ -334,7 +334,7 @@ Pour le [remboursement de prêt de l’ADR-0010](adr/0010-historical-net-worth.m
   "points": [
     { "date": "2026-08-01", "missingAccountCount": 1, "assets": null, "liabilities": null, "netWorth": null },
     { "date": "2026-08-02", "missingAccountCount": 0, "assets": "1000", "liabilities": "300", "netWorth": "700" },
-    { "date": "2026-08-03", "missingAccountCount": 0, "assets": "900", "liabilities": "300", "netWorth": "600" },
+    { "date": "2026-08-03", "missingAccountCount": 0, "assets": "1000", "liabilities": "300", "netWorth": "700" },
     { "date": "2026-08-04", "missingAccountCount": 0, "assets": "900", "liabilities": "200", "netWorth": "700" }
   ]
 }
@@ -342,9 +342,11 @@ Pour le [remboursement de prêt de l’ADR-0010](adr/0010-historical-net-worth.m
 
 Pour chaque date, `missingAccountCount` indique combien de comptes du foyer, y compris archivés, n’ont encore aucun rapprochement. Si ce nombre est positif, les trois montants valent `null` et le client laisse une interruption dans la courbe. Sinon, le serveur fournit les trois montants en chaînes décimales exactes, y compris pour un zéro connu (`"0"`). Il calcule `netWorth = assets - liabilities` dans la devise du foyer.
 
+Les actifs incluent les fonds en transit entre débit et crédit. Si le crédit précède le débit, le montant équivalent est temporairement inclus dans les dettes. Pour les investissements, le dernier relevé est ajusté des versements et retraits connus jusqu’à la date du point.
+
 `complete` vaut `true` si et seulement si chaque point renvoyé est calculable. Même si tous les points sont inconnus, la réponse conserve toutes les dates et le statut `200`. Une série complète ne garantit ni que tous les relevés ont été importés ni que les investissements ont été réévalués au prix du marché.
 
-### Erreurs proposées
+### Erreurs
 
 Les [Problem Details RFC 9457](api.md#erreurs) utilisent `application/problem+json` et le préfixe de type `urn:beehive-vault:problem:`.
 
