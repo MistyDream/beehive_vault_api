@@ -474,12 +474,12 @@ Le navigateur appelle uniquement `/api/…` sur son origine HTTPS. Nuxt relaie v
 
 Les réponses de connexion et de consultation contiennent `user.id` (UUID stable), `contextId` (UUID public renouvelé à chaque connexion) et `expiresAt` (instant UTC). Le secret de session reste dans le cookie.
 
-Pour l’instant, le propriétaire retient deux durées configurables séparément côté serveur et une échéance fixe par session. Rust calcule `expiresAt` une seule fois à l’ouverture en ajoutant à l’instant de connexion la durée du mode choisi. Seules les valeurs des deux durées restent à définir avant implémentation. Le client transmet uniquement le choix « Se souvenir de moi ».
+Le client transmet uniquement le choix « Se souvenir de moi ». Les deux durées retenues à titre d’essai sont configurables séparément côté serveur. Rust calcule `expiresAt` une seule fois à l’ouverture en ajoutant à l’instant de connexion la durée configurée pour le mode choisi. Une modification de cette durée ne concerne que les prochaines connexions.
 
-| `rememberMe` | Durée configurée | Cookie émis à la connexion |
+| `rememberMe` | Durée initiale | Cookie émis à la connexion |
 |---|---|---|
-| Absent ou `false` | Ordinaire, courte | Cookie de session sans `Max-Age` ni `Expires` |
-| `true` | Persistante, plus longue | Cookie persistant avec `Max-Age` égal à la durée en secondes, pour reprendre après réouverture du navigateur |
+| Absent ou `false` | 8 heures | Cookie de session sans `Max-Age` ni `Expires` |
+| `true` | 7 jours | Cookie persistant avec `Max-Age` égal à la durée configurée en secondes (`604800` initialement), pour reprendre après réouverture du navigateur |
 
 Dans les deux cas, aucune activité ne prolonge la session. Dès `now >= expiresAt` ou après révocation, toute nouvelle requête protégée exige une reconnexion, même si le navigateur présente encore le cookie. Une réinitialisation administrative du mot de passe révoque immédiatement toutes les sessions de ce compte, y compris les sessions mémorisées, sans modifier ses rattachements.
 
@@ -521,9 +521,7 @@ Le dernier code existe déjà. Aucun détail ne distingue les trois causes. Dans
 
 ### Échanges fictifs via Nuxt
 
-Alice et Bob partagent Home. Bob a aussi accès à Cabin. Les deux se connectent au même instant sur des appareils distincts. Chaque navigateur joint ensuite automatiquement son propre cookie. Les extraits omettent les en-têtes répétitifs.
-
-Les paramètres entre doubles accolades remplacent les valeurs encore à définir. `{{ordinaryExpiresAt}}` et `{{persistentExpiresAt}}` représentent les instants UTC obtenus en ajoutant à l’heure de connexion la durée ordinaire et la durée persistante respectivement. `{{persistentSeconds}}` représente cette dernière durée en secondes entières.
+Alice et Bob partagent Home. Bob a aussi accès à Cabin. Les deux se connectent à `2026-12-12T09:00:00Z` sur des appareils distincts avec les durées initiales. Chaque navigateur joint ensuite automatiquement son propre cookie. Les extraits omettent les en-têtes répétitifs.
 
 Alice laisse « Se souvenir de moi » décoché.
 
@@ -542,7 +540,7 @@ Set-Cookie: __Host-vault=opaque-alice; Path=/; Secure; HttpOnly; SameSite=Lax
 {
   "user": {"id":"019d9000-0000-7000-8000-000000000001"},
   "contextId":"019d9000-0000-7000-8000-000000000010",
-  "expiresAt":"{{ordinaryExpiresAt}}"
+  "expiresAt":"2026-12-12T17:00:00Z"
 }
 ```
 
@@ -558,12 +556,12 @@ Content-Type: application/json
 HTTP/1.1 201 Created
 Content-Type: application/json
 Cache-Control: no-store
-Set-Cookie: __Host-vault=opaque-bob; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={{persistentSeconds}}
+Set-Cookie: __Host-vault=opaque-bob; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=604800
 
 {
   "user": {"id":"019d9000-0000-7000-8000-000000000002"},
   "contextId":"019d9000-0000-7000-8000-000000000020",
-  "expiresAt":"{{persistentExpiresAt}}"
+  "expiresAt":"2026-12-19T09:00:00Z"
 }
 ```
 
@@ -605,7 +603,7 @@ Content-Type: application/problem+json
 }
 ```
 
-À `{{ordinaryExpiresAt}}`, la session d’Alice expire. Celle de Bob reste valide.
+À `2026-12-12T17:00:00Z`, la session d’Alice expire. Celle de Bob reste valide.
 
 ```http
 GET /api/session HTTP/1.1
@@ -622,7 +620,7 @@ Content-Type: application/problem+json
 }
 ```
 
-Bob se déconnecte avant `{{persistentExpiresAt}}`. Seule la session de cet appareil est révoquée et son cookie persistant est effacé. Répéter cette demande après expiration donne la même réponse.
+Bob se déconnecte avant l’échéance prévue à `2026-12-19T09:00:00Z`. Seule la session de cet appareil est révoquée et son cookie persistant est effacé. Répéter cette demande après expiration donne la même réponse.
 
 ```http
 DELETE /api/session HTTP/1.1
@@ -648,7 +646,8 @@ Vérifier la décision de Rust directement sur `/v1`, puis le même échange via
 | Reprise de Home pour Alice et Bob, de Cabin pour Bob, exécutée deux fois | Alice voit Home, Bob voit Cabin puis Home, sans doublons. Les deux peuvent lire et écrire dans Home | Activer Home pour Alice. Proposer le choix à Bob sans préférence valide. Une dépense saisie par Alice est comptée une fois dans les flux du mois de Home consultés par Bob |
 | Reprise répétée avec Home sans attribution confirmée | Home est conservé sans doublon et invisible aux deux identités | Un ancien choix Home est oublié |
 | Connexion incorrecte puis correcte | `401 invalid_credentials`, puis `201` avec une nouvelle session. Consultation `200` | Même erreur pour un login inconnu. Cookie transmis, aucun secret dans le JSON de réponse |
-| Connexion avec `rememberMe` absent, puis `false`, puis `true`. Répéter en faisant varier une seule durée à la fois | À la connexion, `expiresAt` vaut l’instant de connexion plus la durée ordinaire dans les deux premiers cas et la durée persistante dans le dernier. Ni les lectures, ni les écritures, ni un changement de configuration ne décalent cette échéance | Nuxt conserve les attributs du cookie. Seul le dernier cas a un `Max-Age` égal à la durée persistante en secondes. Avec ce cookie conservé, reprendre la session puis vérifier la liste après réouverture |
+| Connexion avec la configuration initiale et `rememberMe` absent, puis `false`, puis `true` | `expiresAt` vaut l’instant de connexion plus 8 heures dans les deux premiers cas et plus 7 jours dans le dernier. Les lectures et écritures ne repoussent pas l’échéance | Nuxt relaie un cookie sans `Max-Age` ni `Expires` dans les deux premiers cas. Dans le dernier, vérifier `Max-Age=604800`, puis reprendre la session et charger la liste après réouverture du navigateur |
+| Modifier une seule durée à la fois, puis ouvrir de nouvelles sessions dans les deux modes | Seules les nouvelles sessions du mode modifié utilisent la nouvelle durée. Les sessions en cours conservent leur `expiresAt` | Seul le cookie persistant reçoit un `Max-Age` égal à la durée persistante configurée en secondes |
 | Cookie absent ou présenté à l’échéance exacte ou après révocation, dans les deux modes | Consultation, liste, rapport et écriture donnent `401 authentication_required` | Retour à la connexion, sans création ni données en cache |
 | Réinitialisation administrative du mot de passe d’Alice, connectée sur deux appareils, dont un avec mémorisation | Dès la réinitialisation, les deux cookies donnent `401 authentication_required` avant leur échéance. L’ancien mot de passe donne `401 invalid_credentials`. Le nouveau retrouve le même `user.id` et les mêmes foyers | Reconnexion exigée sur les deux appareils. Bob reste connecté |
 | Alice sans rattachement, puis création de Home sur une installation neuve | `200 []`, puis `201`. Seule Alice retrouve Home | Création initiale, activation une seule fois, puis ajout du premier compte |

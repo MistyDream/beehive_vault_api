@@ -18,7 +18,7 @@ Deux décisions du client Web encadrent la proposition.
 - Une personne peut accéder à plusieurs foyers et plusieurs personnes peuvent partager un foyer avec des comptes distincts. Toutes les personnes rattachées ont les mêmes droits de lecture et d’écriture sur les données financières du foyer. Les invitations et les rôles sont reportés.
 - Lors de la reprise des foyers existants, puis pour chaque ajout ou retrait manuel, le propriétaire de l’installation valide explicitement les rattachements et l’administrateur les applique localement.
 - Toute personne connectée peut créer un foyer. Son rattachement est automatique dès la création, y compris si elle a déjà accès à un autre foyer.
-- La connexion propose « Se souvenir de moi ». Le propriétaire retient pour l’instant deux durées configurables séparément et une échéance calculée à la connexion, sans prolongation à l’usage. Ces deux choix pourront être réexaminés.
+- Le propriétaire retient à titre d’essai **8 heures** pour une session ordinaire et **7 jours** avec « Se souvenir de moi ». Les deux durées sont configurables séparément. Pour l’instant, le serveur calcule l’échéance à la connexion, sans prolongation à l’usage. Ces choix pourront être réexaminés après usage.
 - La déconnexion ferme uniquement la session courante. Une réinitialisation administrative du mot de passe révoque immédiatement toutes les sessions du compte, y compris celles avec mémorisation.
 
 ## Hypothèses de travail
@@ -52,16 +52,12 @@ En cas de perte du mot de passe, l’administrateur le réinitialise par command
 
 La première option permet de prendre en compte un retrait dès la requête suivante. Le coût d’une consultation de session par requête reste acceptable pour un usage personnel. Rust conserve en PostgreSQL une empreinte de la valeur aléatoire du cookie, l’identité, l’identifiant public du contexte de connexion, l’échéance et l’état de révocation. Le [contrat proposé](../client-contracts.md#authentification-et-accès-aux-foyers) précise le transport, les erreurs, les parcours et les tests.
 
-Par défaut, le navigateur reçoit un cookie de session pour une durée ordinaire courte. « Se souvenir de moi » demande un cookie persistant et une durée plus longue. Le serveur fixe l’échéance à l’ouverture pour borner la validité même en cas d’utilisation continue. La déconnexion révoque la session courante, même mémorisée, et préserve les connexions sur les autres appareils.
+Par défaut, le navigateur reçoit un cookie de session. La durée ordinaire limite l’accès résiduel sur un appareil partagé. Sur un appareil personnel, « Se souvenir de moi » réduit les reconnexions grâce à un cookie persistant. En cas de perte de l’appareil, la session peut toutefois rester utilisable jusqu’à son échéance ou sa révocation. La déconnexion révoque la session courante, même mémorisée, et préserve les connexions sur les autres appareils.
 
 ### Conséquences
 
 - Pour une lecture, vérifier les droits et sélectionner les données dans un même état cohérent. Pour une écriture, vérifier session et rattachement sous verrou dans la transaction PostgreSQL de l’opération. La révocation et le retrait prennent les verrous correspondants. Si le retrait passe en premier, l’écriture échoue entièrement. S’il passe après, il n’annule pas une écriture déjà validée.
 - Un foyer inaccessible et un foyer absent produisent la même réponse. Le client recharge la liste pour retrouver un contexte utilisable. Les données déjà reçues ne peuvent pas être rappelées à distance. Le client doit les retirer dès qu’il constate la perte d’accès.
 - Le passage à des sessions obligatoires demandera une mise en service coordonnée avec Nuxt et la reprise locale. Cette proposition ne rend pas l’API actuelle exposable publiquement.
-
-## Valeurs à définir par le propriétaire avant implémentation
-
-Seules les valeurs des durées ordinaire et persistante restent à fixer. Une durée courte limite l’accès résiduel sur un appareil partagé. Une durée persistante plus longue réduit les reconnexions sur un appareil personnel.
 
 Ce document ne met en place aucun mécanisme, aucune migration, aucune invitation ni interface de gestion de membres.
