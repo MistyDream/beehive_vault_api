@@ -1,6 +1,6 @@
 # Contrats API du nouveau client Web
 
-- Statut : disponible sauf le contrat futur de [patrimoine historique](#patrimoine-historique)
+- Statut : disponible
 - Date : 2026-12-12
 
 Ce document décrit les contrats du nouveau client Web. La [vue d'ensemble de l'API](api.md) reste la référence du comportement disponible.
@@ -385,7 +385,7 @@ Les [erreurs Problem Details](api.md#erreurs) utilisent `application/problem+jso
 
 ## Patrimoine historique
 
-**Contrat futur, non disponible.** Les règles retenues figurent dans l’[ADR-0010](adr/0010-historical-net-worth.md). Le [résumé actuel](api.md#patrimoine) reste inchangé.
+La [série historique](api.md#patrimoine-historique) applique les règles de l’[ADR-0010](adr/0010-historical-net-worth.md). Le [résumé actuel](api.md#patrimoine) reste inchangé.
 
 ### Requête
 
@@ -404,7 +404,7 @@ Deux bornes égales donnent un seul point. Du 15 janvier au 10 mars 2026, `month
 
 ### Réponse
 
-Pour le [remboursement de prêt de l’ADR-0010](adr/0010-historical-net-worth.md#remboursement-de-prêt-sur-deux-jours), la requête ci-dessus donnerait `200 OK`.
+Pour le [remboursement de prêt de l’ADR-0010](adr/0010-historical-net-worth.md#remboursement-de-prêt-sur-deux-jours), la requête ci-dessus donne `200 OK`.
 
 ```json
 {
@@ -424,6 +424,8 @@ Pour le [remboursement de prêt de l’ADR-0010](adr/0010-historical-net-worth.m
 ```
 
 Pour chaque date, `missingAccountCount` indique combien de comptes du foyer, y compris archivés, n’ont encore aucun rapprochement. Si ce nombre est positif, les trois montants valent `null` et le client laisse une interruption dans la courbe. Sinon, le serveur fournit les trois montants en chaînes décimales exactes, y compris pour un zéro connu (`"0"`). Il calcule `netWorth = assets - liabilities` dans la devise du foyer.
+
+Un foyer sans compte reçoit une série complète avec trois montants à zéro (`"0"`) à chaque date. L’archivage et la restauration conservent les valeurs passées du compte. Chaque lecture tient compte des corrections et des suppressions, y compris pour les périodes antérieures.
 
 Les actifs incluent les fonds en transit entre débit et crédit. Si le crédit précède le débit, le montant équivalent est temporairement inclus dans les dettes. Pour les investissements, le dernier relevé est ajusté des versements et retraits connus jusqu’à la date du point.
 
