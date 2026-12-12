@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rust_decimal::Decimal;
 
 use crate::{
-    features::accounts::Account,
+    features::accounts::{Account, AccountKind},
     types::{AccountBalance, CurrencyCode, InstitutionId},
 };
 
@@ -19,19 +19,33 @@ pub struct NetWorthTotals {
 }
 
 pub fn economic_balance(account: &Account) -> AccountBalance {
-    if account.kind.is_liability() {
-        AccountBalance::new(-account.calculated_balance.value())
+    AccountBalance::new(economic_value(
+        account.kind,
+        account.calculated_balance.value(),
+    ))
+}
+
+pub(super) fn economic_value(kind: AccountKind, balance: Decimal) -> Decimal {
+    if kind.is_liability() {
+        -balance
     } else {
-        account.calculated_balance
+        balance
     }
 }
 
 impl NetWorthTotals {
     pub fn from_accounts(accounts: &[Account]) -> Self {
+        Self::from_values(
+            accounts
+                .iter()
+                .map(|account| economic_balance(account).value()),
+        )
+    }
+
+    pub(super) fn from_values(values: impl Iterator<Item = Decimal>) -> Self {
         let mut assets = Decimal::ZERO;
         let mut liabilities = Decimal::ZERO;
-        for account in accounts {
-            let balance = economic_balance(account).value();
+        for balance in values {
             if balance >= Decimal::ZERO {
                 assets += balance;
             } else {

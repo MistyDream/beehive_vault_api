@@ -185,6 +185,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn history_reports_invalid_paths_and_query_fields_before_reading_data() {
+        let (status, content_type, problem) =
+            send_request("GET", "/v1/households/bad/net-worth/history", None, "").await;
+        assert_problem(
+            status,
+            &content_type,
+            &problem,
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "urn:beehive-vault:problem:invalid-request",
+        );
+        assert_eq!(problem["errors"][0]["location"], "path");
+
+        let path = "/v1/households/00000000-0000-0000-0000-000000000000/net-worth/history";
+        for (query, pointer, code) in [
+            (
+                "dateTo=2024-01-01&granularity=day",
+                "#/dateFrom",
+                "invalid_value",
+            ),
+            (
+                "dateFrom=2024-01-01&granularity=month",
+                "#/dateTo",
+                "invalid_value",
+            ),
+            (
+                "dateFrom=2024-01-01&dateTo=2024-01-02",
+                "#/granularity",
+                "invalid_value",
+            ),
+            (
+                "dateFrom=2024-1-01&dateTo=2024-01-02&granularity=day",
+                "#/dateFrom",
+                "invalid_value",
+            ),
+            (
+                "dateFrom=2024-01-01&dateTo=2024-02-30&granularity=day",
+                "#/dateTo",
+                "invalid_value",
+            ),
+            (
+                "dateFrom=2024-01-01&dateTo=2024-01-02&granularity=week",
+                "#/granularity",
+                "invalid_value",
+            ),
+            (
+                "dateFrom=2024-01-02&dateTo=2024-01-01&granularity=day",
+                "#/dateFrom",
+                "invalid_date_range",
+            ),
+            (
+                "dateFrom=2024-01-01&dateTo=2025-01-01&granularity=day",
+                "#/dateTo",
+                "history_range_too_large",
+            ),
+            (
+                "dateFrom=2014-01-31&dateTo=2024-01-01&granularity=month",
+                "#/dateTo",
+                "history_range_too_large",
+            ),
+        ] {
+            let (status, content_type, problem) =
+                send_request("GET", &format!("{path}?{query}"), None, "").await;
+            assert_problem(
+                status,
+                &content_type,
+                &problem,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation_error",
+                "urn:beehive-vault:problem:validation-error",
+            );
+            let error = &problem["errors"][0];
+            assert_eq!(error["location"], "query");
+            assert_eq!(error["pointer"], pointer, "{query}");
+            assert_eq!(error["code"], code, "{query}");
+            assert!(error["detail"].is_string());
+        }
+    }
+
+    #[tokio::test]
     async fn router_fallbacks_use_problem_details() {
         let (not_found_status, not_found_content_type, not_found_problem) =
             send_request("GET", "/v1/unknown", None, "").await;

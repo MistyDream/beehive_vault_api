@@ -186,6 +186,26 @@ Chaque groupe fournit `institutionId`, ces trois totaux et ses comptes sources d
 
 Un foyer sans compte actif reçoit `200 OK`, par exemple `{"currency":"EUR","groups":[]}`. Un UUID illisible produit `400 invalid_request` et un foyer inconnu `404 household_not_found`. Les [contrats du client](client-contracts.md#patrimoine-par-établissement) détaillent les comptes, le tri et un exemple de répartition.
 
+### Patrimoine historique
+
+`GET /v1/households/{household_id}/net-worth/history?dateFrom=2026-08-01&dateTo=2026-08-04&granularity=day` retourne la série complète des fins de journée demandées, sans pagination. Les trois paramètres sont obligatoires. Les dates civiles `YYYY-MM-DD` sont incluses et respectent `dateFrom ≤ dateTo ≤ aujourd’hui` dans le fuseau du foyer.
+
+- `day` donne un point par jour, dans la limite de 366 jours.
+- `month` donne un point au dernier jour de chaque mois touché, dans la limite de 120 mois. Le dernier point tombe toujours à `dateTo`.
+
+La réponse `200 OK` contient `currency`, `timezone`, `dateFrom`, `dateTo`, `granularity`, `complete` et les `points` par `date` croissante. Pour chaque point, `missingAccountCount` indique combien de comptes, même archivés, n’ont encore aucun rapprochement. Dès qu’il en manque un, `assets`, `liabilities` et `netWorth` valent tous `null` pour ce point et `complete` vaut `false` pour la série. Sinon, les montants sont des chaînes décimales exactes. Sans compte, les trois totaux valent zéro et la série est complète.
+
+Chaque lecture applique les corrections et suppressions connues. Pour chaque compte, y compris les investissements, le dernier rapprochement à la date du point couvre toute sa journée. Seules les écritures non supprimées des jours suivants jusqu’au point inclus ajustent ce solde. Les signes suivent le résumé actuel. Chaque mouvement de transfert conserve sa propre date. Entre les deux dates, le montant en transit augmente les actifs si le débit arrive en premier, les dettes si le crédit arrive en premier. Les [règles de valorisation](adr/0010-historical-net-worth.md) et l’[exemple de réponse](client-contracts.md#patrimoine-historique) détaillent le calcul.
+
+Un identifiant illisible produit `400 invalid_request` et un foyer inconnu `404 household_not_found`. Les erreurs de requête produisent `422 validation_error` au format [Problem Details](#erreurs), avec `location: "query"`.
+
+| `pointer` | `code` de champ | Cas |
+|---|---|---|
+| `#/dateFrom`, `#/dateTo` ou `#/granularity` | `invalid_value` | Paramètre absent, date invalide ou granularité inconnue |
+| `#/dateFrom` | `invalid_date_range` | Début après la fin |
+| `#/dateFrom` ou `#/dateTo` | `date_in_future` | Borne future dans le fuseau du foyer |
+| `#/dateTo` | `history_range_too_large` | Plus de 366 jours ou de 120 mois selon la granularité |
+
 ## Flux mensuels
 
 - `GET /v1/households/{household_id}/monthly-flows/{month}` retourne le rapport d'un mois civil, où `month` respecte le format `YYYY-MM`.

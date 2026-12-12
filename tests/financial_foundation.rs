@@ -12,6 +12,9 @@ use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "financial_foundation/history.rs"]
+mod history;
+
 #[tokio::test]
 #[ignore = "requires the local PostgreSQL test database"]
 async fn financial_foundation_calculates_net_worth() {

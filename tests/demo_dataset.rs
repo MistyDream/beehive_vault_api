@@ -36,6 +36,13 @@ async fn demo_can_be_replayed_imported_and_reset_without_touching_other_househol
     assert_amount(&summary["assets"], "10745");
     assert_amount(&summary["liabilities"], "9700");
     assert_amount(&summary["netWorth"], "1045");
+    let history_path = format!(
+        "{household}/net-worth/history?dateFrom=2026-10-30&dateTo=2026-10-31&granularity=day"
+    );
+    let history = request(&application, "GET", &history_path, None).await;
+    assert_eq!(history["complete"], true);
+    assert_amount(&history["points"][0]["netWorth"], "745");
+    assert_amount(&history["points"][1]["netWorth"], "1045");
     for (month, income, expenses, net) in [
         ("2026-08", "2500", "990", "1510"),
         ("2026-09", "2600", "1025", "1575"),
@@ -117,6 +124,8 @@ async fn demo_can_be_replayed_imported_and_reset_without_touching_other_househol
     let summary = request(&application, "GET", &format!("{household}/summary"), None).await;
     assert_amount(&summary["assets"], "10780");
     assert_amount(&summary["netWorth"], "1080");
+    let imported_history = request(&application, "GET", &history_path, None).await;
+    assert_amount(&imported_history["points"][1]["netWorth"], "1080");
     let report = request(
         &application,
         "GET",
