@@ -16,6 +16,9 @@ use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "demo_dataset/october.rs"]
+mod october;
+
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
 async fn demo_can_be_replayed_imported_and_reset_without_touching_other_households() {
@@ -32,21 +35,9 @@ async fn demo_can_be_replayed_imported_and_reset_without_touching_other_househol
     assert!(!demo.load().await.unwrap());
     let application = app::build(pool.clone());
     let household = format!("/v1/households/{DEMO_HOUSEHOLD_ID}");
-    let summary = request(&application, "GET", &format!("{household}/summary"), None).await;
-    assert_amount(&summary["assets"], "10745");
-    assert_amount(&summary["liabilities"], "9700");
-    assert_amount(&summary["netWorth"], "1045");
-    let history_path = format!(
-        "{household}/net-worth/history?dateFrom=2026-10-30&dateTo=2026-10-31&granularity=day"
-    );
-    let history = request(&application, "GET", &history_path, None).await;
-    assert_eq!(history["complete"], true);
-    assert_amount(&history["points"][0]["netWorth"], "745");
-    assert_amount(&history["points"][1]["netWorth"], "1045");
     for (month, income, expenses, net) in [
         ("2026-08", "2500", "990", "1510"),
         ("2026-09", "2600", "1025", "1575"),
-        ("2026-10", "2700", "1040", "1660"),
     ] {
         let report = request(
             &application,
@@ -66,6 +57,7 @@ async fn demo_can_be_replayed_imported_and_reset_without_touching_other_househol
                 .any(|category| category["categoryId"].is_null())
         );
     }
+    october::check(&application, &household, october::BEFORE_IMPORT).await;
     let base = format!("{household}/accounts/{DEMO_CHECKING_ACCOUNT_ID}/imports/csv");
     let config = json!({"csv": DEMO_STATEMENT, "format": {"delimiter": "semicolon", "dateFormat": "day_month_year", "decimalSeparator": "comma", "columns": {"bookingDate": "Booking", "label": "Description", "amount": "Amount"}}});
     let preview = request(
@@ -97,6 +89,7 @@ async fn demo_can_be_replayed_imported_and_reset_without_touching_other_househol
         Some(confirmation.clone()),
     )
     .await;
+    assert_eq!(imported["rows"].as_array().unwrap().len(), 3);
     assert!(
         imported["rows"]
             .as_array()
@@ -104,6 +97,7 @@ async fn demo_can_be_replayed_imported_and_reset_without_touching_other_househol
             .iter()
             .all(|row| row["status"] == "imported")
     );
+    october::check(&application, &household, october::AFTER_IMPORT).await;
     let duplicate = request(
         &application,
         "POST",
@@ -111,6 +105,7 @@ async fn demo_can_be_replayed_imported_and_reset_without_touching_other_househol
         Some(confirmation),
     )
     .await;
+    assert_eq!(duplicate["rows"].as_array().unwrap().len(), 3);
     for (new, old) in duplicate["rows"]
         .as_array()
         .unwrap()
@@ -118,24 +113,11 @@ async fn demo_can_be_replayed_imported_and_reset_without_touching_other_househol
         .zip(imported["rows"].as_array().unwrap())
     {
         assert_eq!(new["status"], "duplicate");
+        assert!(old["transactionId"].is_string());
         assert_eq!(new["transactionId"], old["transactionId"]);
     }
     assert!(!demo.load().await.unwrap());
-    let summary = request(&application, "GET", &format!("{household}/summary"), None).await;
-    assert_amount(&summary["assets"], "10780");
-    assert_amount(&summary["netWorth"], "1080");
-    let imported_history = request(&application, "GET", &history_path, None).await;
-    assert_amount(&imported_history["points"][1]["netWorth"], "1080");
-    let report = request(
-        &application,
-        "GET",
-        &format!("{household}/monthly-flows/2026-10"),
-        None,
-    )
-    .await;
-    assert_amount(&report["income"]["total"], "2775.25");
-    assert_amount(&report["expenses"]["total"], "1080.25");
-    assert_amount(&report["netFlow"], "1695");
+    october::check(&application, &household, october::AFTER_IMPORT).await;
 
     let other = Uuid::now_v7();
     let account = Uuid::now_v7();
@@ -233,7 +215,7 @@ async fn request(application: &Router, method: &str, path: &str, body: Option<Va
     assert_eq!(
         status,
         StatusCode::OK,
-        "{}",
+        "{method} {path}: {}",
         String::from_utf8_lossy(&bytes)
     );
     serde_json::from_slice(&bytes).unwrap()
