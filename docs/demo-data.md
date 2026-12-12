@@ -57,13 +57,40 @@ Après confirmation, le compte courant vaut **3 980 EUR**, les actifs **10 780 E
 
 Réimporter le même fichier sur ce compte doit renvoyer trois résultats `duplicate` avec les mêmes identifiants. Les montants et les totaux restent identiques. Modifier les octets du fichier constitue un autre relevé selon le contrat actuel.
 
+## Du flux d’octobre à la variation de patrimoine
+
+Au 30 septembre, le compte courant vaut 2 985 EUR (2 010 + 1 575 − 500 − 100). Avec l’épargne, l’investissement et le prêt, le patrimoine de départ vaut **2 985 + 2 900 + 3 000 − 9 800 = −915 EUR**.
+
+| Octobre 2026 | Avant import | Après confirmation et après réimport |
+|---|---:|---:|
+| Salaire | 2 700 EUR (1 opération) | 2 700 EUR (1 opération) |
+| Revenus sans catégorie | Aucun | 75,25 EUR (1 opération) |
+| Logement | 800 EUR (1 opération) | 800 EUR (1 opération) |
+| Courses, remboursement déduit | 260 − 40 = 220 EUR (2 opérations) | 220 EUR (2 opérations) |
+| Dépenses sans catégorie | 20 EUR (1 opération) | 60,25 EUR (3 opérations) |
+| Flux net | 1 660 EUR | 1 695 EUR |
+| Patrimoine au 30 octobre | 745 EUR | 780 EUR |
+| Patrimoine au 31 octobre | 1 045 EUR | 1 080 EUR |
+| Variation depuis le 30 septembre | 1 960 EUR | 1 995 EUR |
+
+Le 20 octobre, le courant finance 600 EUR d’épargne et 100 EUR de remboursement du prêt. Le premier transfert augmente l’épargne de 600 EUR. Le second réduit la dette de 100 EUR, ce qui fait passer sa contribution au patrimoine de −9 800 à −9 700 EUR. Ces deux transferts sont neutres pour le foyer et exclus des flux. Le rapprochement du prêt au 31 octobre inclut déjà ce remboursement.
+
+Le 31 octobre, le rapprochement de l’investissement remplace la valorisation de 3 000 EUR par 3 300 EUR. Il explique les **300 EUR** de variation du patrimoine au-delà du flux net, sans créer de revenu. Le relevé CSV ajoute 35 EUR au courant et au flux net, sans modifier cet écart.
+
 ## Contrôles reproductibles
 
-Le test d’intégration contrôle le chargement concurrent, la relance sans doublon, les résumés et rapports par les routes HTTP normales, l’import réel et sa déduplication, la remise à zéro, la préservation d’un autre foyer et d’un établissement partagé, ainsi que les collisions d’identifiants.
+Sur une instance PostgreSQL 18 jetable où le rôle `beehive_vault` existe et où `beehive_vault_test` n’existe pas encore, créer une base vide avec un rôle autorisé. Ne jamais utiliser de données personnelles. Le test applique les migrations et charge le jeu synthétique. Exécuter les deux passages successivement sur cette même base pour vérifier la remise à zéro.
 
 ```bash
-TEST_DATABASE_URL=postgres://beehive_vault@127.0.0.1:5432/beehive_vault_test \
-  cargo test --test demo_dataset -- --ignored
+createdb -h 127.0.0.1 -p 5432 -O beehive_vault beehive_vault_test
+export TEST_DATABASE_URL=postgres://beehive_vault@127.0.0.1:5432/beehive_vault_test
+cargo test --test demo_dataset -- --ignored
+cargo test --test demo_dataset -- --ignored
+cargo test --test monthly_flows --test transaction_management --test transfer_management \
+  --test account_lifecycle --test calculated_balance --test balance_lifecycle \
+  --test financial_foundation --test csv_import_preview -- --ignored
 ```
+
+Avant confirmation, après confirmation et après réimport, le scénario parcourt les transactions d’octobre par pages d’une opération, puis vérifie les sources de chaque catégorie. Il compare les comptes actifs, leur répartition par établissement, le résumé et l’historique. Il contrôle aussi le chargement concurrent, la relance sans doublon, la préservation d’un autre foyer et d’un établissement partagé, ainsi que les collisions d’identifiants.
 
 Ce test utilise et nettoie les identifiants réservés du jeu dans la base de test. Pour vérifier une démonstration modifiée manuellement, consulter les routes ci-dessus et comparer les montants aux valeurs attendues avant ou après import.
