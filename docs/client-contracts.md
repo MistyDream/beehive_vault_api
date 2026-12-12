@@ -300,6 +300,89 @@ Les quatre premiers lots sont disponibles.
 
 Le client conserve le texte CSV et son format depuis la [prévisualisation](api.md#prévisualisation-dun-relevé-csv) jusqu'à la [confirmation](api.md#confirmation-dun-relevé-csv). Il renvoie ces deux champs avec le nom du fichier et la sélection des lignes valides. Pour chaque ligne, il transmet le numéro de ligne, la nature et l'effet choisis. Le signe du fichier ne détermine pas à lui seul ces deux choix. La réponse distingue les lignes importées des doublons et indique l'identifiant associé à chacune. Une nouvelle tentative avec le même texte sur le même compte conserve les identifiants des lignes déjà importées.
 
+## Patrimoine par établissement
+
+`GET /v1/households/{household_id}/net-worth/by-institution` retourne le patrimoine actuel du foyer en une réponse non paginée. La devise `currency` s'applique à tous les montants, transmis en chaînes décimales exactes.
+
+Chaque élément de `groups` correspond à un `institutionId` du [catalogue global](#catalogue-global-détablissements), qui fournit le nom de l'établissement. Les groupes suivent l'ordre croissant des UUID. Les comptes sans établissement forment un seul groupe avec `institutionId: null`, placé en dernier. Aucun groupe vide n'est renvoyé.
+
+Chaque compte actif apparaît une seule fois dans `accounts`, même si son solde est nul. Les comptes archivés sont exclus. Les comptes sont triés par `name` croissant, en respectant la casse, puis par `id` croissant. L'identifiant `id` permet de consulter le [compte source](#collection-des-comptes). Le champ `kind` indique son type.
+
+- `calculatedBalance` est le solde brut calculé du compte, rapprochement et opérations ultérieures inclus.
+- `economicBalance` est sa contribution signée. Elle inverse le signe de `calculatedBalance` pour `credit_card`, `loan` et `other_liability`, et le conserve pour les autres types.
+- `assets` additionne les contributions positives du groupe et `liabilities` la valeur absolue des contributions négatives. Un découvert augmente donc les dettes et une carte créditrice augmente les actifs.
+- `netWorth` vaut `assets - liabilities`. À état des données identique, chacune des trois sommes sur les groupes est égale au total correspondant du [résumé global](api.md#patrimoine).
+
+Dans cet exemple de réponse `200 OK`, le foyer détient 104,2467 USD d'actifs et 22,50 USD de dettes, soit un patrimoine net de 81,7467 USD.
+
+```json
+{
+  "currency": "USD",
+  "groups": [
+    {
+      "institutionId": "019d9000-0000-7000-8000-000000000001",
+      "assets": "100.1233",
+      "liabilities": "20.0000",
+      "netWorth": "80.1233",
+      "accounts": [
+        {
+          "id": "019d9000-0000-7000-8000-000000000011",
+          "name": "Checking",
+          "kind": "checking",
+          "calculatedBalance": "100.1233",
+          "economicBalance": "100.1233"
+        },
+        {
+          "id": "019d9000-0000-7000-8000-000000000012",
+          "name": "Loan",
+          "kind": "loan",
+          "calculatedBalance": "20.0000",
+          "economicBalance": "-20.0000"
+        }
+      ]
+    },
+    {
+      "institutionId": "019d9000-0000-7000-8000-000000000002",
+      "assets": "0",
+      "liabilities": "2.5000",
+      "netWorth": "-2.5000",
+      "accounts": [
+        {
+          "id": "019d9000-0000-7000-8000-000000000013",
+          "name": "Overdraft",
+          "kind": "checking",
+          "calculatedBalance": "-2.5000",
+          "economicBalance": "-2.5000"
+        }
+      ]
+    },
+    {
+      "institutionId": null,
+      "assets": "4.1234",
+      "liabilities": "0",
+      "netWorth": "4.1234",
+      "accounts": [
+        {
+          "id": "019d9000-0000-7000-8000-000000000014",
+          "name": "Cash",
+          "kind": "cash",
+          "calculatedBalance": "4.1234",
+          "economicBalance": "4.1234"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Sans compte actif, le foyer conserve sa devise et reçoit `200 OK`.
+
+```json
+{"currency": "USD", "groups": []}
+```
+
+Les [erreurs Problem Details](api.md#erreurs) utilisent `application/problem+json`. Un identifiant de foyer mal formé produit `400 invalid_request` avec `errors[0].location` égal à `path`. Un UUID valide sans foyer correspondant produit `404 household_not_found`. Une erreur interne produit `500 internal_error`.
+
 ## Patrimoine historique
 
 **Contrat futur, non disponible.** Les règles retenues figurent dans l’[ADR-0010](adr/0010-historical-net-worth.md). Le [résumé actuel](api.md#patrimoine) reste inchangé.

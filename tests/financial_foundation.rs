@@ -6,6 +6,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use beehive_vault_api::app;
+use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
@@ -138,6 +139,192 @@ async fn financial_foundation_calculates_net_worth() {
         .execute(&db)
         .await
         .expect("test institution cleanup should succeed");
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn net_worth_by_institution_reconciles_active_accounts_with_the_summary() {
+    dotenvy::dotenv().ok();
+    let db = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&env::var("TEST_DATABASE_URL").expect("isolated TEST_DATABASE_URL is required"))
+        .await
+        .unwrap();
+    sqlx::migrate!().run(&db).await.unwrap();
+    let application = app::build(db.clone());
+    let mut banks = [Uuid::now_v7(), Uuid::now_v7()];
+    banks.sort();
+    for bank in banks {
+        sqlx::query("INSERT INTO institutions (id, name) VALUES ($1, $2)")
+            .bind(bank)
+            .bind(format!("Test bank {bank}"))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    let household = create_household(&application, "Main household").await;
+    let other = create_household(&application, "Other household").await;
+    let path = format!("/v1/households/{household}/net-worth/by-institution");
+    let missing = send_json(
+        &application,
+        "GET",
+        &format!("/v1/households/{}/net-worth/by-institution", Uuid::now_v7()),
+        Value::Null,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(missing["code"], "household_not_found");
+
+    let empty = json!({"currency": "USD", "groups": []});
+    assert_eq!(
+        send_json(&application, "GET", &path, Value::Null, StatusCode::OK).await,
+        empty
+    );
+    create_account(&application, other, Some(banks[0]), "Other", "cash", "700").await;
+    let archived = create_account(&application, household, None, "Closed", "cash", "0").await;
+    send_json(
+        &application,
+        "DELETE",
+        &format!("/v1/households/{household}/accounts/{archived}"),
+        Value::Null,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(
+        send_json(&application, "GET", &path, Value::Null, StatusCode::OK).await,
+        empty
+    );
+
+    let cash = create_account(&application, household, None, "Cash", "cash", "4.1234").await;
+    let overdraft = create_account(
+        &application,
+        household,
+        Some(banks[1]),
+        "Overdraft",
+        "checking",
+        "-2.50",
+    )
+    .await;
+    let loan = create_account(
+        &application,
+        household,
+        Some(banks[0]),
+        "Loan",
+        "loan",
+        "20",
+    )
+    .await;
+    let checking = create_account(
+        &application,
+        household,
+        Some(banks[0]),
+        "Checking",
+        "checking",
+        "100.1234",
+    )
+    .await;
+    send_json(
+        &application,
+        "POST",
+        &format!("/v1/households/{household}/transactions"),
+        json!({
+            "accountId": checking, "bookingDate": "2025-01-02", "label": "Fee",
+            "nature": "expense", "effect": "standard", "amount": "0.0001"
+        }),
+        StatusCode::CREATED,
+    )
+    .await;
+
+    let report = send_json(&application, "GET", &path, Value::Null, StatusCode::OK).await;
+    assert_eq!(report["currency"], "USD");
+    let groups = report["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 3);
+    assert_eq!(
+        groups[0],
+        json!({
+            "institutionId": banks[0],
+            "assets": "100.1233", "liabilities": "20.0000", "netWorth": "80.1233",
+            "accounts": [
+                {"id": checking, "name": "Checking", "kind": "checking",
+                 "calculatedBalance": "100.1233", "economicBalance": "100.1233"},
+                {"id": loan, "name": "Loan", "kind": "loan",
+                 "calculatedBalance": "20.0000", "economicBalance": "-20.0000"}
+            ]
+        })
+    );
+    assert_eq!(groups[1]["institutionId"], json!(banks[1]));
+    assert_eq!(groups[1]["accounts"][0]["id"], overdraft);
+    assert_eq!(groups[1]["netWorth"], "-2.5000");
+    assert_eq!(groups[2].get("institutionId"), Some(&Value::Null));
+    assert_eq!(groups[2]["accounts"].as_array().unwrap().len(), 1);
+    assert_eq!(groups[2]["accounts"][0]["id"], cash);
+    assert_eq!(groups[2]["assets"], "4.1234");
+
+    let summary = send_json(
+        &application,
+        "GET",
+        &format!("/v1/households/{household}/summary"),
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    for field in ["assets", "liabilities", "netWorth"] {
+        let total: Decimal = groups
+            .iter()
+            .map(|group| group[field].as_str().unwrap().parse::<Decimal>().unwrap())
+            .sum();
+        assert_eq!(
+            total,
+            summary[field].as_str().unwrap().parse::<Decimal>().unwrap()
+        );
+    }
+
+    sqlx::query("DELETE FROM households WHERE id IN ($1, $2)")
+        .bind(household)
+        .bind(other)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM institutions WHERE id = ANY($1)")
+        .bind(&banks[..])
+        .execute(&db)
+        .await
+        .unwrap();
+}
+
+async fn create_household(application: &Router, name: &str) -> Uuid {
+    let household = send_json(
+        application,
+        "POST",
+        "/v1/households",
+        json!({"name": name, "baseCurrency": "USD", "timezone": "UTC"}),
+        StatusCode::CREATED,
+    )
+    .await;
+    household["id"].as_str().unwrap().parse().unwrap()
+}
+
+async fn create_account(
+    application: &Router,
+    household: Uuid,
+    bank: Option<Uuid>,
+    name: &str,
+    kind: &str,
+    balance: &str,
+) -> String {
+    let account = send_json(
+        application,
+        "POST",
+        &format!("/v1/households/{household}/accounts"),
+        json!({
+            "institutionId": bank, "name": name, "kind": kind, "currency": "USD",
+            "initialBalance": balance, "balanceDate": "2025-01-01"
+        }),
+        StatusCode::CREATED,
+    )
+    .await;
+    account["id"].as_str().unwrap().to_owned()
 }
 
 async fn send_json(

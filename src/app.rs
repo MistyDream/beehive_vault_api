@@ -164,6 +164,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn net_worth_by_institution_rejects_invalid_household_ids() {
+        let (status, content_type, problem) = send_request(
+            "GET",
+            "/v1/households/not-a-uuid/net-worth/by-institution",
+            None,
+            "",
+        )
+        .await;
+
+        assert_problem(
+            status,
+            &content_type,
+            &problem,
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "urn:beehive-vault:problem:invalid-request",
+        );
+        assert_eq!(problem["errors"][0]["location"], "path");
+    }
+
+    #[tokio::test]
     async fn router_fallbacks_use_problem_details() {
         let (not_found_status, not_found_content_type, not_found_problem) =
             send_request("GET", "/v1/unknown", None, "").await;
