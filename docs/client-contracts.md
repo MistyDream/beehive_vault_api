@@ -1,9 +1,9 @@
 # Contrats API du nouveau client Web
 
-- Statut : disponible
-- Date : 2026-08-31
+- Statut : disponible sauf la proposition de [patrimoine historique](#patrimoine-historique)
+- Date : 2026-12-12
 
-Ce document décrit les contrats stabilisés et disponibles pour les premiers parcours du nouveau client Web. Il complète la [vue d'ensemble de l'API](api.md), qui reste la référence synthétique du comportement réel.
+Ce document décrit les contrats du nouveau client Web. La [vue d'ensemble de l'API](api.md) reste la référence du comportement disponible.
 
 ## Principes communs
 
@@ -291,7 +291,7 @@ Le client garantit un pictogramme neutre pour toute catégorie. Cette décision 
 
 ## État de l'implémentation
 
-Tous les lots du contrat sont disponibles :
+Les quatre premiers lots sont disponibles.
 
 1. catalogue global d'établissements : disponible ;
 2. validations de date et correction des soldes : disponibles ;
@@ -299,3 +299,66 @@ Tous les lots du contrat sont disponibles :
 4. collection consolidée, montants, résumés incorporés et pagination : disponible.
 
 Le client conserve le texte CSV et son format depuis la [prévisualisation](api.md#prévisualisation-dun-relevé-csv) jusqu'à la [confirmation](api.md#confirmation-dun-relevé-csv). Il renvoie ces deux champs avec le nom du fichier et la sélection des lignes valides. Pour chaque ligne, il transmet le numéro de ligne, la nature et l'effet choisis. Le signe du fichier ne détermine pas à lui seul ces deux choix. La réponse distingue les lignes importées des doublons et indique l'identifiant associé à chacune. Une nouvelle tentative avec le même texte sur le même compte conserve les identifiants des lignes déjà importées.
+
+## Patrimoine historique
+
+**Contrat futur, non disponible.** La route, les limites et les règles de valorisation restent à valider selon les [décisions ouvertes de l’ADR-0010](adr/0010-historical-net-worth.md#décisions-ouvertes). Le [résumé actuel](api.md#patrimoine) reste inchangé.
+
+### Requête proposée
+
+```text
+GET /v1/households/{household_id}/net-worth/history?dateFrom=2026-08-01&dateTo=2026-08-04&granularity=day
+```
+
+Les trois paramètres sont obligatoires. `dateFrom` et `dateTo` sont des dates civiles incluses au format `YYYY-MM-DD`, avec `dateFrom ≤ dateTo ≤ aujourd’hui`. Le serveur détermine la date courante une seule fois dans le fuseau du foyer. Chaque jour civil compte une fois, même au changement d’heure. Le point du jour tient compte des écritures déjà enregistrées à la lecture.
+
+| `granularity` | Dates des points, par ordre croissant | Limite par requête |
+|---|---|---|
+| `day` | Chaque jour, y compris les jours sans mouvement | 366 jours inclus |
+| `month` | Dernier jour de chaque mois civil dans la période, limité à `dateTo` pour le dernier mois | 120 mois touchés, même partiellement |
+
+Deux bornes égales donnent un seul point. Du 15 janvier au 10 mars 2026, `month` donne le 31 janvier, le 28 février et le 10 mars. Chaque point représente le solde de fin de journée à sa date. La série est renvoyée en entier, sans pagination ni troncature.
+
+### Réponse proposée
+
+Pour le [remboursement de prêt de l’ADR-0010](adr/0010-historical-net-worth.md#remboursement-de-prêt-sur-deux-jours), la requête ci-dessus donnerait `200 OK`.
+
+```json
+{
+  "currency": "EUR",
+  "timezone": "Europe/Paris",
+  "dateFrom": "2026-08-01",
+  "dateTo": "2026-08-04",
+  "granularity": "day",
+  "complete": false,
+  "points": [
+    { "date": "2026-08-01", "missingAccountCount": 1, "assets": null, "liabilities": null, "netWorth": null },
+    { "date": "2026-08-02", "missingAccountCount": 0, "assets": "1000", "liabilities": "300", "netWorth": "700" },
+    { "date": "2026-08-03", "missingAccountCount": 0, "assets": "900", "liabilities": "300", "netWorth": "600" },
+    { "date": "2026-08-04", "missingAccountCount": 0, "assets": "900", "liabilities": "200", "netWorth": "700" }
+  ]
+}
+```
+
+Pour chaque date, `missingAccountCount` indique combien de comptes du foyer, y compris archivés, n’ont encore aucun rapprochement. Si ce nombre est positif, les trois montants valent `null` et le client laisse une interruption dans la courbe. Sinon, le serveur fournit les trois montants en chaînes décimales exactes, y compris pour un zéro connu (`"0"`). Il calcule `netWorth = assets - liabilities` dans la devise du foyer.
+
+`complete` vaut `true` si et seulement si chaque point renvoyé est calculable. Même si tous les points sont inconnus, la réponse conserve toutes les dates et le statut `200`. Une série complète ne garantit ni que tous les relevés ont été importés ni que les investissements ont été réévalués au prix du marché.
+
+### Erreurs proposées
+
+Les [Problem Details RFC 9457](api.md#erreurs) utilisent `application/problem+json` et le préfixe de type `urn:beehive-vault:problem:`.
+
+| HTTP | Suffixe de `type` | `code` | Cas |
+|---:|---|---|---|
+| 400 | `invalid-request` | `invalid_request` | Identifiant du foyer illisible |
+| 404 | `household-not-found` | `household_not_found` | Foyer inexistant |
+| 422 | `validation-error` | `validation_error` | Paramètres de requête invalides |
+
+Pour `422`, chaque entrée de `errors` contient `location: "query"`, un `detail` et les champs suivants.
+
+| `pointer` | `code` de champ | Règle |
+|---|---|---|
+| `#/dateFrom`, `#/dateTo` ou `#/granularity` | `invalid_value` | Paramètre requis absent, date invalide ou granularité autre que `day` ou `month` |
+| `#/dateFrom` | `invalid_date_range` | Début après la fin |
+| `#/dateFrom` ou `#/dateTo` | `date_in_future` | Borne postérieure à aujourd’hui dans le fuseau du foyer |
+| `#/dateTo` | `history_range_too_large` | Plus de 366 jours en mode `day` ou de 120 mois en mode `month` |
