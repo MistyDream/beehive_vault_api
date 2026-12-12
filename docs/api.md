@@ -178,8 +178,13 @@ La liste dédiée retourne l'enveloppe paginée `items`, `page`, `limit` et `tot
 ## Patrimoine
 
 - `GET /v1/households/{household_id}/summary` retourne `assets`, `liabilities`, `netWorth` et `currency`.
+- `GET /v1/households/{household_id}/net-worth/by-institution` retourne la devise du foyer (`currency`) et la répartition actuelle par établissement (`groups`), sans pagination.
 
-Le résumé utilise `calculatedBalance` pour chaque compte actif. Le montant brut d'un compte de dette est inversé pour obtenir son effet économique, puis les valeurs sont réparties entre `assets`, `liabilities` et `netWorth`.
+Les deux lectures utilisent `calculatedBalance` pour chaque compte actif du foyer. Le solde économique (`economicBalance`) est l'opposé du solde calculé pour une dette et lui est égal pour un actif. Les soldes économiques positifs alimentent `assets`, les négatifs alimentent `liabilities` en valeur absolue. Le patrimoine net vaut `netWorth = assets - liabilities`.
+
+Chaque groupe fournit `institutionId`, ces trois totaux et ses comptes sources dans `accounts`. Les groupes sont triés par UUID croissant. Le groupe `institutionId: null` rassemble les comptes sans établissement et vient en dernier s'il existe. À données identiques, la somme de chaque montant sur les groupes correspond au champ de même nom dans `/summary`.
+
+Un foyer sans compte actif reçoit `200 OK`, par exemple `{"currency":"EUR","groups":[]}`. Un UUID illisible produit `400 invalid_request` et un foyer inconnu `404 household_not_found`. Les [contrats du client](client-contracts.md#patrimoine-par-établissement) détaillent les comptes, le tri et un exemple de répartition.
 
 ## Flux mensuels
 

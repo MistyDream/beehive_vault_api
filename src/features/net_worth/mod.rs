@@ -23,5 +23,9 @@ pub(crate) fn configure(database: Database) -> NetWorthModule {
 pub(crate) fn routes(module: NetWorthModule) -> Router {
     Router::new()
         .route("/households/{household_id}/summary", get(handlers::summary))
+        .route(
+            "/households/{household_id}/net-worth/by-institution",
+            get(handlers::by_institution),
+        )
         .with_state(module)
 }
