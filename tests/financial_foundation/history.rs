@@ -4,6 +4,7 @@ use sqlx::PgPool;
 use super::*;
 
 async fn setup() -> (PgPool, Router) {
+    dotenvy::dotenv().ok();
     let db = PgPoolOptions::new()
         .max_connections(2)
         .connect(&env::var("TEST_DATABASE_URL").expect("isolated TEST_DATABASE_URL is required"))
