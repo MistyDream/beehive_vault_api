@@ -603,6 +603,8 @@ Set-Cookie: __Host-vault=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0
 
 Deux identités fictives, Alice et Bob, ont des sessions distinctes. Par défaut, Alice a accès à **Home** uniquement et Bob à **Cabin** uniquement. Chaque foyer a un compte, une catégorie et des opérations distinctes. Dans les variantes où Alice gère les deux foyers, Bob n’a aucun rattachement.
 
+Pour le scénario où le retrait d’accès et le transfert sont concurrents, prévoir deux comptes actifs distincts dans Home, `Checking` (source) et `Savings` (destination).
+
 Vérifier la décision de Rust directement sur `/v1`, puis le même échange via `/api` et son effet dans le navigateur. Comparer statut, en-têtes utiles et corps. Pour chaque refus, vérifier en base l’absence d’écriture métier, y compris partielle.
 
 | Scénario | Résultat API attendu | Contrôle Nuxt et navigateur |
